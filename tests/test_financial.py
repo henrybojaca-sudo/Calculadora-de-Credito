@@ -65,13 +65,16 @@ def test_plan_ahorro_formula_igual_a_tabla(n, tasa):
     assert f.plan_ahorro_vf(5e5, 1e5, tasa, n) == pytest.approx(tabla)
 
 
+def test_ahorro_inicial_gana_interes_todos_los_periodos():
+    assert f.plan_ahorro_vf(1e6, 0, 0.01, 12) == pytest.approx(1_126_825.03, abs=0.01)
+
+
 def test_metas_coherentes_con_la_tabla():
     cuota = f.plan_ahorro_cuota_para_meta(1e8, 1e6, 0.01, 216)
     assert f.plan_ahorro_vf(1e6, cuota, 0.01, 216) == pytest.approx(1e8)
     n = f.plan_ahorro_meses_para_meta(1e8, 0, 1e5, 0.01)
     assert f.plan_ahorro_vf(0, 1e5, 0.01, n - 1) < 1e8 <= f.plan_ahorro_vf(0, 1e5, 0.01, n)
-    # Con saldo inicial el último período no suma intereses: hacen falta 2, no 1.
-    assert f.plan_ahorro_meses_para_meta(1005, 1000, 0, 0.01) == 2
+    assert f.plan_ahorro_meses_para_meta(1005, 1000, 0, 0.01) == 1
     assert f.plan_ahorro_meses_para_meta(1000, 1000, 0, 0.01) == 0
     assert f.plan_ahorro_meses_para_meta(1000, 0, 0, 0.01) is None
 

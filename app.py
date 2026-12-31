@@ -163,7 +163,7 @@ def modulo_plan_ahorro(moneda: str):
         st.caption(fmt_currency(ahorro_inicial, moneda))
     with p2:
         cuota_ahorro = st.number_input("Cuota periódica", min_value=0.0, value=100_000.0, step=10_000.0,
-                                       help="Monto que depositas cada período")
+                                       help="Monto que depositas al final de cada período")
         st.caption(fmt_currency(cuota_ahorro, moneda))
     with p3:
         plazo_anios = st.number_input("Plazo (años)", min_value=1, max_value=100, value=18, step=1)

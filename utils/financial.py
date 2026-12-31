@@ -388,9 +388,9 @@ def plan_ahorro_tabla(
     """
     Genera la tabla de un plan de ahorro con cuotas periódicas.
 
-    Lógica (replica el Excel de Matemática Financiera):
-        intereses_t = (VF_{t-1} + cuota_t + extra_t) × tasa   [excepto último período]
-        VF_t        = VF_{t-1} + cuota_t + extra_t + intereses_t
+    Los depósitos se hacen al final de cada período (anualidad vencida):
+        intereses_t = VF_{t-1} × tasa
+        VF_t        = VF_{t-1} + intereses_t + cuota_t + extra_t
 
     Parámetros:
         ahorro_inicial : saldo acumulado al inicio (período 0)
@@ -415,11 +415,7 @@ def plan_ahorro_tabla(
     vf = ahorro_inicial
     for t in range(1, n_meses + 1):
         extra = ahorros_extra.get(t, 0.0)
-        # Último período no genera intereses (fiel al Excel original)
-        if t == n_meses:
-            interes = 0.0
-        else:
-            interes = (vf + cuota + extra) * tasa
+        interes = vf * tasa
         vf_nuevo = vf + cuota + extra + interes
         rows.append({
             "Período": t,
@@ -443,7 +439,7 @@ def plan_ahorro_vf(
     Valor Final de un plan de ahorro (sin ahorros extra).
     Fórmula cerrada equivalente a la última fila de plan_ahorro_tabla.
     """
-    return (ahorro_inicial * (1 + tasa) ** (n_meses - 1)
+    return (interes_compuesto_monto_final(ahorro_inicial, tasa, n_meses)
             + anualidad_vf_ordinaria(cuota, tasa, n_meses))
 
 
@@ -473,10 +469,9 @@ def plan_ahorro_meses_para_meta(
         return 0
     saldo = ahorro_inicial
     for t in range(1, max_periodos + 1):
-        saldo += cuota          # el último período no genera intereses
+        saldo = saldo * (1 + tasa) + cuota
         if saldo >= meta:
             return t
-        saldo *= 1 + tasa
     return None
 
 
