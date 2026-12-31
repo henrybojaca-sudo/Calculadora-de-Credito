@@ -74,7 +74,7 @@ def tabla_interes_simple(capital: float, tasa: float, tiempo: float) -> pd.DataF
         saldo = capital + capital * tasa * t
         rows.append({
             "Período": t,
-            "Saldo Inicial": capital,
+            "Saldo Inicial": saldo - interes,
             "Interés del Período": interes,
             "Saldo Final": saldo,
         })
@@ -151,6 +151,12 @@ def anualidad_cuota_anticipada(vp: float, tasa: float, n: int) -> float:
     return vp * tasa * (1 + tasa) ** (n - 1) / ((1 + tasa) ** n - 1)
 
 
+def anualidad_cuota_desde_vf(vf: float, tasa: float, n: int, anticipada: bool = False) -> float:
+    """Cuota necesaria para acumular un Valor Futuro."""
+    factor = anualidad_vf_anticipada if anticipada else anualidad_vf_ordinaria
+    return vf / factor(1, tasa, n)
+
+
 def anualidad_vp_anticipada(cuota: float, tasa: float, n: int) -> float:
     """Valor Presente de anualidad anticipada."""
     if tasa == 0:
@@ -212,7 +218,7 @@ def tabla_gradiente(primera_cuota: float, g: float, n: int, tipo: str = "aritmet
 # AMORTIZACIÓN
 # ─────────────────────────────────────────────
 
-def amortizacion_frances(capital: float, tasa: float, n: int) -> pd.DataFrame:
+def amortizacion_frances(capital: float, tasa: float, n: int) -> tuple[pd.DataFrame, float]:
     """
     Sistema Francés: cuota constante (igual capital + interés cada período).
     """
@@ -334,24 +340,32 @@ def calcular_vpn(tasa: float, flujos: list) -> float:
     return vpn
 
 
-def calcular_tir(flujos: list, guess: float = 0.1) -> Optional[float]:
+def calcular_tires(flujos: list) -> list[float]:
     """
-    Calcula la Tasa Interna de Retorno usando el método de Newton-Raphson.
+    Todas las TIR reales mayores que -100 %, de menor a mayor.
+
+    Con x = 1 / (1 + tasa) el VPN es un polinomio en x, y cada raíz real
+    positiva es una TIR. Lista vacía si no hay ninguna.
     """
-    if len(flujos) < 2:
-        return None
-    tasa = guess
-    for _ in range(1000):
-        vpn = calcular_vpn(tasa, flujos)
-        # Derivada numérica
-        d_vpn = sum(-t * f / (1 + tasa) ** (t + 1) for t, f in enumerate(flujos))
-        if abs(d_vpn) < 1e-12:
-            break
-        nueva_tasa = tasa - vpn / d_vpn
-        if abs(nueva_tasa - tasa) < 1e-10:
-            return nueva_tasa
-        tasa = nueva_tasa
-    return tasa if abs(calcular_vpn(tasa, flujos)) < 1e-4 else None
+    escala = max((abs(f) for f in flujos), default=0)
+    if escala == 0 or min(flujos) >= 0 or max(flujos) <= 0:
+        return []
+    raices = np.roots([f / escala for f in reversed(flujos)])
+    tires = sorted(
+        float(1 / r.real - 1) for r in raices
+        if abs(r.imag) < 1e-6 * max(1, abs(r)) and r.real > 1e-9
+    )
+    unicas = []
+    for t in tires:
+        if not unicas or abs(t - unicas[-1]) > 1e-6:
+            unicas.append(t)
+    return unicas
+
+
+def calcular_tir(flujos: list) -> Optional[float]:
+    """TIR del proyecto, o None si no existe o si hay más de una."""
+    tires = calcular_tires(flujos)
+    return tires[0] if len(tires) == 1 else None
 
 
 def tabla_vpn_sensibilidad(flujos: list, tasa_min: float, tasa_max: float, pasos: int = 20) -> pd.DataFrame:
@@ -425,9 +439,12 @@ def plan_ahorro_vf(
     tasa: float,
     n_meses: int,
 ) -> float:
-    """Valor Final de un plan de ahorro (sin ahorros extra)."""
-    df = plan_ahorro_tabla(ahorro_inicial, cuota, tasa, n_meses)
-    return df.iloc[-1]["Valor Final"]
+    """
+    Valor Final de un plan de ahorro (sin ahorros extra).
+    Fórmula cerrada equivalente a la última fila de plan_ahorro_tabla.
+    """
+    return (ahorro_inicial * (1 + tasa) ** (n_meses - 1)
+            + anualidad_vf_ordinaria(cuota, tasa, n_meses))
 
 
 def plan_ahorro_cuota_para_meta(
@@ -435,23 +452,10 @@ def plan_ahorro_cuota_para_meta(
     ahorro_inicial: float,
     tasa: float,
     n_meses: int,
-    precision: float = 0.01,
 ) -> float:
-    """
-    Calcula la cuota periódica necesaria para alcanzar una meta de ahorro.
-    Usa búsqueda binaria.
-    """
-    lo, hi = 0.0, meta
-    for _ in range(60):
-        mid = (lo + hi) / 2
-        vf = plan_ahorro_vf(ahorro_inicial, mid, tasa, n_meses)
-        if vf < meta:
-            lo = mid
-        else:
-            hi = mid
-        if abs(hi - lo) < precision:
-            break
-    return (lo + hi) / 2
+    """Cuota periódica para alcanzar una meta; 0 si basta el ahorro inicial."""
+    faltante = meta - plan_ahorro_vf(ahorro_inicial, 0.0, tasa, n_meses)
+    return max(faltante, 0.0) / anualidad_vf_ordinaria(1, tasa, n_meses)
 
 
 def plan_ahorro_meses_para_meta(
@@ -462,15 +466,17 @@ def plan_ahorro_meses_para_meta(
     max_periodos: int = 1200,
 ) -> Optional[int]:
     """
-    Calcula cuántos períodos se necesitan para alcanzar una meta de ahorro.
-    Retorna None si no es alcanzable en max_periodos.
+    Menor número de períodos cuyo Valor Final (según plan_ahorro_tabla)
+    alcanza la meta. 0 si ya está cumplida; None si supera max_periodos.
     """
-    vf = ahorro_inicial
+    if ahorro_inicial >= meta:
+        return 0
+    saldo = ahorro_inicial
     for t in range(1, max_periodos + 1):
-        interes = (vf + cuota) * tasa
-        vf = vf + cuota + interes
-        if vf >= meta:
+        saldo += cuota          # el último período no genera intereses
+        if saldo >= meta:
             return t
+        saldo *= 1 + tasa
     return None
 
 
@@ -478,21 +484,26 @@ def plan_ahorro_meses_para_meta(
 # FORMATEO
 # ─────────────────────────────────────────────
 
-def fmt_currency(value, prefix="$") -> str:
+def fmt_number(value, decimales: int = 2) -> str:
+    """Formato colombiano: punto para miles y coma decimal. Ej: 100.000,00"""
     try:
-        # Formato colombiano: punto como separador de miles, coma como decimal
-        # Ej: $ 100.000,00
-        formatted = f"{float(value):,.2f}"          # "100,000.00"
-        formatted = formatted.replace(",", "X")      # "100X000.00"
-        formatted = formatted.replace(".", ",")      # "100X000,00"
-        formatted = formatted.replace("X", ".")      # "100.000,00"
-        return f"{prefix} {formatted}"
+        texto = f"{float(value):,.{decimales}f}"
     except (ValueError, TypeError):
         return str(value)
+    return texto.translate(str.maketrans(",.", ".,"))
 
 
-def fmt_percent(value) -> str:
+def fmt_currency(value, prefix="$") -> str:
     try:
-        return f"{float(value) * 100:.4f}%"
+        float(value)
+    except (ValueError, TypeError):
+        return str(value)
+    return f"{prefix} {fmt_number(value)}"
+
+
+def fmt_percent(value, decimales: int = 4) -> str:
+    """Recibe la tasa en decimal. Ej: 0.126825 -> 12,6825%"""
+    try:
+        return f"{fmt_number(float(value) * 100, decimales)}%"
     except (ValueError, TypeError):
         return str(value)
